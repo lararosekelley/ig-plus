@@ -1,6 +1,8 @@
 module.exports = {
   extends: ["@commitlint/config-conventional"],
   rules: {
+    // Dependabot's commit bodies carry changelog links longer than any line limit.
+    "body-max-line-length": [0],
     "scope-empty": [2, "never"],
     "scope-enum": [
       2,
