@@ -114,9 +114,11 @@ the account is notified. "Done" first checks that every name is an account.
 ## Sharing posts
 
 In a phone tab, photo and video posts in the home feed get an "Add to story"
-button beside Save. The editor can also open any post from its link with "Share
-post". It draws the post as a card on a blurred backdrop, and the story links
-to the post the way the phone apps' reshares do.
+button beside Save, and reels get a pink story button below Share. Reels opened
+from messages do not say which reel they are, so they get no button. The editor
+can also open any post from its link with "Share post". It draws the post as a
+card on a blurred backdrop, and the story links to the post the way the phone
+apps' reshares do.
 
 A video post is recorded into the story as it plays, sound included, for up to
 60 seconds. Instagram's mobile web composer only takes images, so the extension
