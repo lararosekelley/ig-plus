@@ -85,7 +85,7 @@ the file picker. A story upload is one opened right after clicking something
 labeled "Story", such as the Story menu item; posts keep Instagram's picker.
 The webcam view has four ways to start a story:
 
-- "Take photo" captures a mirrored webcam frame, fitted whole by default or
+- "Take photo" captures a camera frame, fitted whole by default or
   filling the frame after "Crop".
 - "Choose file" opens a picker. Images go to the editor fitted whole; videos go
   straight to Instagram.
@@ -103,6 +103,10 @@ background. Text and drawing go into the image because Instagram's mobile web
 editor has neither. "Done" hands the JPEG to Instagram as if it were
 picked from disk. The browser asks for camera access for Instagram the first
 time.
+
+The camera starts on a phone's back camera. Where there is more than one
+camera, a button in the corner switches between them. The front camera and
+webcams are mirrored, as in a mirror; the back camera is not.
 
 Phones taller than 9:16 fill the screen with a story, cutting about 9% from each
 side, so the editor dims those edges. Keep text inside the dashed lines.

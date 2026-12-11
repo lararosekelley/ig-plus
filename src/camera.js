@@ -576,7 +576,7 @@
       height: 100%;
       object-fit: contain;
     }
-    video {
+    .mirrored video {
       transform: scaleX(-1);
     }
     canvas {
@@ -585,7 +585,33 @@
     .backdrop {
       object-fit: cover;
       filter: blur(30px) brightness(0.7);
+      transform: scale(1.1);
+    }
+    .mirrored .backdrop {
       transform: scaleX(-1) scale(1.1);
+    }
+    .switch-camera {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      border-radius: 50%;
+      background: rgba(0, 0, 0, 0.45);
+      box-shadow: none;
+      color: #fff;
+    }
+    .switch-camera svg {
+      width: 22px;
+      height: 22px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+      stroke-linejoin: round;
     }
     .fill .backdrop {
       display: none;
@@ -967,6 +993,8 @@
     check: "M4 8.5 6.8 11 12 5.5",
     cross: "M5.5 5.5l5 5m0-5-5 5",
     plus: "M8 3v10M3 8h10",
+    switchCamera:
+      "M2.8 7A5.3 5.3 0 0 1 12.6 5M13 2.5v2.8h-2.8M13.2 9a5.3 5.3 0 0 1-9.8 2M3 13.5v-2.8h2.8",
   };
 
   function icon(name) {
@@ -1039,15 +1067,17 @@
     drawScaled(context, image, fitScale(image, "contain") * zoom, x, y);
   }
 
-  function captureFrame(video) {
+  function captureFrame(video, mirrored) {
     const canvas = element("canvas", {
       width: video.videoWidth,
       height: video.videoHeight,
     });
     const context = canvas.getContext("2d");
-    // Match the mirrored preview.
-    context.translate(canvas.width, 0);
-    context.scale(-1, 1);
+    // Match the preview, which mirrors the front camera.
+    if (mirrored) {
+      context.translate(canvas.width, 0);
+      context.scale(-1, 1);
+    }
     context.drawImage(video, 0, 0);
     return canvas;
   }
@@ -2077,12 +2107,19 @@
     });
     const video = element("video", { ...videoProperties, className: "main" });
     const review = element("canvas", { ...STORY, hidden: true });
+    const switchCamera = element("button", {
+      className: "switch-camera",
+      ariaLabel: TEXT.labels.switchCamera,
+      hidden: true,
+    });
+    switchCamera.append(icon("switchCamera"));
     const stage = element("div", { className: "stage" });
     stage.append(
       backdrop,
       video,
       review,
       element("div", { className: "guide" }),
+      switchCamera,
     );
 
     const message = element("div", {
@@ -2299,6 +2336,9 @@
     document.documentElement.append(host);
 
     let stream;
+    // Phones start on the back camera; computers have only the one.
+    let facing = "environment";
+    let cameras = 0;
     // Either { colors }, { image, zoom, x, y }, or { post, zoom, x, y }.
     let base;
     // Set while Done makes and hands off the story.
@@ -2355,6 +2395,7 @@
       const editing = mode !== "camera";
       linkRow.hidden = true;
       backdrop.hidden = video.hidden = cameraBar.hidden = editing;
+      switchCamera.hidden = editing || cameras < 2;
       review.hidden = controls.hidden = reviewBar.hidden = !editing;
       message.hidden = editing || !message.textContent;
       swatches.hidden = mode !== "colors";
@@ -2713,7 +2754,7 @@
     };
     take.onclick = () =>
       editPhoto(
-        captureFrame(video),
+        captureFrame(video, stage.classList.contains("mirrored")),
         stage.classList.contains("fill"),
         TEXT.buttons.retake,
       );
@@ -2958,7 +2999,6 @@
       text.style = (text.style + 1) % TEXT_STYLES.length;
       render();
     };
-
     const drag = (point) => {
       if (tool === "brush") {
         strokes.at(-1).points.push(point);
@@ -3004,25 +3044,66 @@
       message.hidden = false;
       return;
     }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        video: { width: { ideal: 1920 }, height: { ideal: 1080 } },
-        audio: false,
-      });
-    } catch (error) {
-      showMessage(
-        fill(TEXT.errors.cameraUnavailable, { reason: error.message }),
-      );
-      return;
-    }
-    if (!host.isConnected) {
-      close();
-      return;
-    }
-    video.srcObject = stream;
-    backdrop.srcObject = stream;
-    showMessage("");
-    take.disabled = false;
+    // Resolves once the camera facing `facing` shows, or the one after
+    // `previous` for cameras that do not say which way they face.
+    const startCamera = async (previous) => {
+      stream?.getTracks().forEach((track) => track.stop());
+      take.disabled = switchCamera.disabled = true;
+      const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          video: { ...size, facingMode: { ideal: facing } },
+          audio: false,
+        });
+        let settings = stream.getVideoTracks()[0].getSettings();
+        if (previous && settings.deviceId === previous) {
+          const devices = (await navigator.mediaDevices.enumerateDevices())
+            .filter(({ kind }) => kind === "videoinput")
+            .map(({ deviceId }) => deviceId);
+          const next =
+            devices[(devices.indexOf(previous) + 1) % devices.length];
+          stream.getTracks().forEach((track) => track.stop());
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { ...size, deviceId: { exact: next } },
+            audio: false,
+          });
+          settings = stream.getVideoTracks()[0].getSettings();
+        }
+        // Webcams rarely report a facing mode, and are mirrored like the
+        // front camera. Some phone browsers only name the side in the label.
+        const [track] = stream.getVideoTracks();
+        stage.classList.toggle(
+          "mirrored",
+          settings.facingMode !== "environment" &&
+            !/\b(back|rear)\b/i.test(track.label),
+        );
+        // Devices are only listed in full once the camera is allowed.
+        cameras ||= (await navigator.mediaDevices.enumerateDevices()).filter(
+          ({ kind }) => kind === "videoinput",
+        ).length;
+      } catch (error) {
+        showMessage(
+          fill(TEXT.errors.cameraUnavailable, { reason: error.message }),
+        );
+        // The other camera may still work.
+        switchCamera.disabled = false;
+        return;
+      }
+      if (!host.isConnected) {
+        close();
+        return;
+      }
+      video.srcObject = stream;
+      backdrop.srcObject = stream;
+      showMessage("");
+      take.disabled = switchCamera.disabled = false;
+      switchCamera.hidden = cameraBar.hidden || cameras < 2;
+    };
+    switchCamera.onclick = () => {
+      facing = facing === "environment" ? "user" : "environment";
+      startCamera(stream?.getVideoTracks()[0]?.getSettings().deviceId);
+    };
+    await startCamera();
   }
 
   // Instagram renders the feed as it scrolls, so look again whenever it

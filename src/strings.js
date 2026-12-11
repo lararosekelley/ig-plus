@@ -54,6 +54,7 @@
       facebook: "Facebook",
       previousColors: "Previous colors",
       moreColors: "More colors",
+      switchCamera: "Switch camera",
     },
 
     fonts: {
