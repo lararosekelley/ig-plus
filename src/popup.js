@@ -1,4 +1,10 @@
+// strings.js loads first and holds all the text people see.
+const TEXT = window.IG_PLUS_STRINGS.popup;
 const DEFAULTS = { hideFeed: true, hideReels: true };
+
+for (const element of document.querySelectorAll("[data-text]")) {
+  element.textContent = TEXT[element.dataset.text];
+}
 const message = document.getElementById("message");
 const phone = document.getElementById("phone");
 
@@ -20,7 +26,7 @@ phone.onclick = async () => {
     type: "openPhoneWindow",
   });
   if (error) {
-    message.textContent = `Could not open the phone window: ${error}`;
+    message.textContent = TEXT.phoneWindowFailed.replace("{reason}", error);
     message.hidden = false;
   } else {
     window.close();

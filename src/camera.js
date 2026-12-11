@@ -5,6 +5,14 @@
     return;
   }
 
+  // strings.js loads first and holds all the text people see.
+  const TEXT = window.IG_PLUS_STRINGS;
+
+  // Fills in the {words} of a text from strings.js.
+  function fill(text, values) {
+    return text.replace(/\{(\w+)\}/g, (_, name) => values[name]);
+  }
+
   const nativeClick = HTMLInputElement.prototype.click;
   const nativeShowPicker = HTMLInputElement.prototype.showPicker;
   let bypass = false;
@@ -146,7 +154,7 @@
         reject(error);
       };
       const timeout = setTimeout(
-        () => fail(new Error("Instagram's story composer did not open")),
+        () => fail(new Error(TEXT.errors.composerDidNotOpen)),
         8000,
       );
       inputWaiter = (input) => {
@@ -199,7 +207,7 @@
           svg.getAttribute("aria-label"),
         ),
       );
-      throw new Error("could not find Instagram's plus button");
+      throw new Error(TEXT.errors.noPlusButton);
     }
     newPost.dispatchEvent(
       new MouseEvent("click", {
@@ -222,7 +230,7 @@
       return;
     }
     if (!story) {
-      throw new Error("could not find Instagram's Story option");
+      throw new Error(TEXT.errors.noStoryOption);
     }
     story.click();
   }
@@ -261,7 +269,7 @@
       root.adoptedStyleSheets = [styles];
       const button = element("button", {
         className: "primary story-button",
-        textContent: "Add to story",
+        textContent: TEXT.buttons.addToStory,
       });
       button.onclick = (event) => {
         event.preventDefault();
@@ -314,12 +322,15 @@
   // Instagram's own fonts are not reachable from the page, so these use fonts
   // installed locally, falling back to generic families elsewhere.
   const FONTS = [
-    { name: "Classic", font: (size) => `500 ${size}px system-ui, sans-serif` },
     {
-      name: "Elegant",
+      name: TEXT.fonts.classic,
+      font: (size) => `500 ${size}px system-ui, sans-serif`,
+    },
+    {
+      name: TEXT.fonts.elegant,
       font: (size) => `italic ${size}px P052, Palatino, serif`,
     },
-    { name: "Script", font: (size) => `${size}px Z003, cursive` },
+    { name: TEXT.fonts.script, font: (size) => `${size}px Z003, cursive` },
   ];
 
   // Constructed stylesheets and DOM APIs avoid Instagram's CSP and Trusted
@@ -1180,17 +1191,22 @@
       detail = text.trimStart().startsWith("<") ? "" : text.slice(0, 200);
     }
     return new Error(
-      `Instagram answered ${response.status}${detail ? `: ${detail}` : ""}`,
+      detail
+        ? fill(TEXT.errors.instagramAnsweredWith, {
+            status: response.status,
+            detail,
+          })
+        : fill(TEXT.errors.instagramAnswered, { status: response.status }),
     );
   }
 
   // Names the step in a network failure, which fetch only reports as "Failed
-  // to fetch".
-  async function send(step, url, options) {
+  // to fetch". `failed` is the step's error from strings.js.
+  async function send(failed, url, options) {
     try {
       return await fetch(url, options);
     } catch (error) {
-      throw new Error(`the ${step} failed: ${error.message}`);
+      throw new Error(fill(failed, { reason: error.message }));
     }
   }
 
@@ -1243,7 +1259,7 @@
 
   async function runSearch(query) {
     if (!graphqlFields) {
-      throw new Error("Instagram has not finished loading");
+      throw new Error(TEXT.errors.notLoaded);
     }
     const fields = new URLSearchParams(graphqlFields);
     fields.set("fb_api_caller_class", "RelayModern");
@@ -1281,7 +1297,7 @@
     const users = data.data?.xdt_api__v1__fbsearch__topsearch_connection?.users;
     if (!users) {
       throw new Error(
-        data.errors?.[0]?.message ?? "Instagram's search answered oddly",
+        data.errors?.[0]?.message ?? TEXT.errors.searchUnreadable,
       );
     }
     for (const { user } of users) {
@@ -1300,7 +1316,9 @@
       try {
         await searchUsers(username);
       } catch (error) {
-        throw new Error(`the account lookup failed: ${error.message}`);
+        throw new Error(
+          fill(TEXT.errors.accountLookupFailed, { reason: error.message }),
+        );
       }
     }
     return userIds.get(username) ?? null;
@@ -1315,7 +1333,7 @@
     // i.instagram.com refuses cross-origin requests with these headers, so
     // upload to the same endpoint on this origin.
     const upload = await send(
-      "upload",
+      TEXT.errors.uploadFailed,
       `/rupload_igvideo/fb_uploader_${uploadId}`,
       {
         method: "POST",
@@ -1362,7 +1380,7 @@
     for (let attempt = 0; attempt < 30; attempt++) {
       handOff();
       const response = await send(
-        "share",
+        TEXT.errors.shareFailed,
         "/api/v1/media/configure_to_story/?video=1",
         {
           method: "POST",
@@ -1388,13 +1406,15 @@
       }
       return;
     }
-    throw new Error("Instagram did not finish processing the video");
+    throw new Error(TEXT.errors.videoNotProcessed);
   }
 
   async function loadImage(url) {
     const response = await fetch(url);
     if (!response.ok) {
-      throw new Error(`Instagram answered ${response.status}`);
+      throw new Error(
+        fill(TEXT.errors.instagramAnswered, { status: response.status }),
+      );
     }
     return createImageBitmap(await response.blob());
   }
@@ -1408,11 +1428,13 @@
       { headers: { "X-IG-App-ID": appId() } },
     );
     if (!response.ok) {
-      throw new Error(`Instagram answered ${response.status}`);
+      throw new Error(
+        fill(TEXT.errors.instagramAnswered, { status: response.status }),
+      );
     }
     const [item] = (await response.json()).items ?? [];
     if (!item) {
-      throw new Error("Instagram did not return the post");
+      throw new Error(TEXT.errors.postMissing);
     }
     const media = item.carousel_media?.[0] ?? item;
     const [videoVersion] = media.video_versions ?? [];
@@ -1590,15 +1612,22 @@
     root.adoptedStyleSheets = [styles];
     const floating = element("div", { className: "floating" });
     floating.append(
-      confirmingButton("Discard", "Confirm discard", () => {
-        // So audience.js does not take the trip home for a share.
-        window.dispatchEvent(new CustomEvent("ig-plus:discard"));
-        location.assign("/");
-      }),
+      confirmingButton(
+        TEXT.buttons.discard,
+        TEXT.buttons.confirmDiscard,
+        () => {
+          // So audience.js does not take the trip home for a share.
+          window.dispatchEvent(new CustomEvent("ig-plus:discard"));
+          location.assign("/");
+        },
+      ),
     );
     if (closeFriends) {
       floating.append(
-        element("span", { className: "badge", textContent: "Close friends" }),
+        element("span", {
+          className: "badge",
+          textContent: TEXT.labels.closeFriends,
+        }),
       );
     }
     root.append(floating);
@@ -1614,21 +1643,17 @@
     navigation.addEventListener("navigate", removeOnHome);
   }
 
+  // The notice for each status audience.js reports.
   const SHARE_NOTICES = {
-    "close-friends": "Shared to close friends.",
-    public:
-      "Instagram did not apply close friends, so this story went to everyone.",
-    unknown:
-      "Instagram did not confirm close friends. Check the story's ring before anyone sees it.",
-    blocked: "Not shared: close friends could not be applied.",
-    "blocked-facebook":
-      "Not shared: sharing to Facebook could not be turned off.",
-    shared: "Shared to your story.",
-    untagged: "Shared, but the people you mentioned could not be tagged.",
-    unseen:
-      "IG Plus did not see this story being shared. If it was, close friends was not applied, so check the story's ring before anyone sees it.",
-    "unseen-facebook":
-      "IG Plus did not see this story being shared. If it was, it may also have gone to Facebook.",
+    "close-friends": TEXT.notices.closeFriends,
+    public: TEXT.notices.public,
+    unknown: TEXT.notices.unknown,
+    blocked: TEXT.notices.blocked,
+    "blocked-facebook": TEXT.notices.blockedFacebook,
+    shared: TEXT.notices.shared,
+    untagged: TEXT.notices.untagged,
+    unseen: TEXT.notices.unseen,
+    "unseen-facebook": TEXT.notices.unseenFacebook,
   };
 
   // audience.js reports how a close friends share went.
@@ -1641,7 +1666,10 @@
     const notice = element("div", {
       className: SUCCESS.has(status) ? "notice" : "notice warning",
       textContent: reason
-        ? `${SHARE_NOTICES[status]} Instagram said: ${reason}`
+        ? fill(TEXT.notices.withReason, {
+            notice: SHARE_NOTICES[status],
+            reason,
+          })
         : SHARE_NOTICES[status],
       onclick: () => host.remove(),
     });
@@ -1651,6 +1679,13 @@
       setTimeout(() => host.remove(), 5000);
     }
   });
+
+  // background.js reports Google Photos failures as "code" or "code:detail".
+  function photosReason(message) {
+    const [code, detail] = message.split(/:(.*)/s);
+    const reason = TEXT.errors.photos[code];
+    return reason === undefined ? message : fill(reason, { detail });
+  }
 
   // This script runs in the page's world and cannot reach the extension, so
   // bridge.js answers these requests: "googlePhoto" resolves to the picked
@@ -1722,7 +1757,7 @@
 
     const message = element("div", {
       className: "message",
-      textContent: "Starting camera...",
+      textContent: TEXT.messages.startingCamera,
     });
     const fileInput = element("input", {
       type: "file",
@@ -1740,12 +1775,12 @@
     swatchList.append(...swatchButtons);
     const previous = element("button", {
       className: "arrow",
-      ariaLabel: "Previous colors",
+      ariaLabel: TEXT.labels.previousColors,
     });
     previous.append(icon("left"));
     const next = element("button", {
       className: "arrow",
-      ariaLabel: "More colors",
+      ariaLabel: TEXT.labels.moreColors,
     });
     next.append(icon("right"));
     const swatches = element("div", { className: "picker", hidden: true });
@@ -1759,12 +1794,15 @@
       value: 1,
     });
     const photoRow = element("div", { className: "row" });
-    photoRow.append(element("span", { textContent: "Zoom" }), zoomInput);
+    photoRow.append(
+      element("span", { textContent: TEXT.labels.zoom }),
+      zoomInput,
+    );
 
     const toolButtons = {
-      photo: element("button", { textContent: "Photo" }),
-      text: element("button", { textContent: "Text" }),
-      brush: element("button", { textContent: "Brush" }),
+      photo: element("button", { textContent: TEXT.buttons.photo }),
+      text: element("button", { textContent: TEXT.buttons.text }),
+      brush: element("button", { textContent: TEXT.buttons.brush }),
     };
     const toolRow = element("div", { className: "row tools" });
     toolRow.append(...Object.values(toolButtons));
@@ -1783,11 +1821,11 @@
       max: 60,
       value: 16,
     });
-    const undo = element("button", { textContent: "Undo" });
-    const clear = element("button", { textContent: "Clear" });
+    const undo = element("button", { textContent: TEXT.buttons.undo });
+    const clear = element("button", { textContent: TEXT.buttons.clear });
     const brushSizeRow = element("div", { className: "row" });
     brushSizeRow.append(
-      element("span", { textContent: "Size" }),
+      element("span", { textContent: TEXT.labels.brushSize }),
       brushSizeInput,
       undo,
       clear,
@@ -1795,7 +1833,7 @@
 
     const textInput = element("textarea", {
       rows: 2,
-      placeholder: "Add text, then drag on the image to place it",
+      placeholder: TEXT.placeholders.text,
     });
     const suggestions = element("div", {
       className: "suggestions",
@@ -1811,10 +1849,12 @@
       value: 80,
     });
     const fontButton = element("button", { textContent: FONTS[0].name });
-    const styleButton = element("button", { textContent: "Style" });
+    const styleButton = element("button", {
+      textContent: TEXT.buttons.textStyle,
+    });
     const sizeRow = element("div", { className: "row" });
     sizeRow.append(
-      element("span", { textContent: "Text" }),
+      element("span", { textContent: TEXT.labels.textSize }),
       sizeInput,
       fontButton,
       styleButton,
@@ -1837,31 +1877,33 @@
 
     const cancel = element("button", {
       className: "destructive",
-      textContent: "Cancel",
+      textContent: TEXT.buttons.cancel,
     });
-    const choose = element("button", { textContent: "Choose file" });
+    const choose = element("button", { textContent: TEXT.buttons.chooseFile });
     // Firefox for Android cannot finish Google's sign-in, and real phones
     // are the only native phone tabs.
     const googlePhotos = element("button", {
-      textContent: "Google Photos",
+      textContent: TEXT.buttons.googlePhotos,
       hidden: document.documentElement.dataset.igPlusPhone === "native",
     });
-    const sharePost = element("button", { textContent: "Share post" });
+    const sharePost = element("button", {
+      textContent: TEXT.buttons.sharePost,
+    });
     const linkInput = element("input", {
       type: "text",
-      placeholder: "Link to a post or reel",
+      placeholder: TEXT.placeholders.postLink,
     });
     const openLink = element("button", {
       className: "primary",
-      textContent: "Open",
+      textContent: TEXT.buttons.openLink,
     });
     const linkRow = element("div", { className: "row link", hidden: true });
     linkRow.append(linkInput, openLink);
-    const colors = element("button", { textContent: "Colors" });
-    const framing = element("button", { textContent: "Crop" });
+    const colors = element("button", { textContent: TEXT.buttons.colors });
+    const framing = element("button", { textContent: TEXT.buttons.crop });
     const take = element("button", {
       className: "primary",
-      textContent: "Take photo",
+      textContent: TEXT.buttons.takePhoto,
       disabled: true,
     });
     const cameraBar = element("div", { className: "bar" });
@@ -1878,7 +1920,7 @@
     const back = element("button");
     const done = element("button", {
       className: "primary",
-      textContent: "Done",
+      textContent: TEXT.buttons.done,
     });
     const checkbox = (label, checked) => {
       const input = element("input", { type: "checkbox", checked });
@@ -1890,10 +1932,10 @@
     };
     // Sharing settings move to whichever bar is showing, since videos skip
     // the editor.
-    const audience = checkbox("Close friends", false);
+    const audience = checkbox(TEXT.labels.closeFriends, false);
     // Instagram cross-posts to Facebook when the account is set to, and its
     // web composer cannot turn that off for one story.
-    const facebook = checkbox("Facebook", true);
+    const facebook = checkbox(TEXT.labels.facebook, true);
     // Close friends stories never go to Facebook.
     let facebookAvailable = true;
     const updateFacebook = () => {
@@ -1903,9 +1945,7 @@
     };
     const setFacebookAvailable = (available) => {
       facebookAvailable = available;
-      facebook.toggle.title = available
-        ? ""
-        : "Facebook upload not currently supported for video stories.";
+      facebook.toggle.title = available ? "" : TEXT.descriptions.facebookVideo;
       updateFacebook();
     };
     audience.input.onchange = updateFacebook;
@@ -1979,7 +2019,7 @@
       message.hidden = !value;
     };
     // "camera" shows the live view; "photo" and "colors" are the editor.
-    const setMode = (mode, backLabel = "Back") => {
+    const setMode = (mode, backLabel = TEXT.buttons.back) => {
       const editing = mode !== "camera";
       linkRow.hidden = true;
       backdrop.hidden = video.hidden = cameraBar.hidden = editing;
@@ -2022,7 +2062,7 @@
       setFacebookAvailable(true);
       const fillZoom = fitScale(image, "cover") / fitScale(image, "contain");
       zoomInput.max = Math.max(5, fillZoom);
-      toolButtons.photo.textContent = "Photo";
+      toolButtons.photo.textContent = TEXT.buttons.photo;
       releasePost();
       base = { image, backdrop: blurredBackdrop(image), zoom: 1, x: 0, y: 0 };
       strokes.length = 0;
@@ -2033,7 +2073,7 @@
     const editPost = (post) => {
       done.disabled = false;
       zoomInput.max = 1.2;
-      toolButtons.photo.textContent = "Post";
+      toolButtons.photo.textContent = TEXT.buttons.post;
       releasePost();
       base = {
         post,
@@ -2046,15 +2086,13 @@
       // Videos start as large as the card goes.
       setZoom(post.video ? Number(zoomInput.max) : 1);
       setTool("photo");
-      setMode("photo", input ? "Back" : "Cancel");
+      setMode("photo", input ? TEXT.buttons.back : TEXT.buttons.cancel);
       // Video stories skip Instagram's composer, which is what knows the
       // Facebook account to cross-post to.
       setFacebookAvailable(!post.video);
       if (post.video) {
         const seconds = Math.ceil(Math.min(post.duration, MAX_VIDEO_SECONDS));
-        showMessage(
-          `Clicking "Done" will record the video (${seconds} seconds) for upload.`,
-        );
+        showMessage(fill(TEXT.messages.videoWillRecord, { seconds }));
         message.hidden = false;
       }
     };
@@ -2086,7 +2124,7 @@
           }),
         );
       if (file.type.startsWith("video/") && base?.post) {
-        showMessage("Uploading the video...");
+        showMessage(TEXT.messages.uploadingVideo);
         try {
           await postVideoStory(
             file,
@@ -2099,7 +2137,9 @@
             tellAudience,
           );
         } catch (error) {
-          showMessage(`Could not post: ${error.message}`);
+          showMessage(
+            fill(TEXT.errors.couldNotPost, { reason: error.message }),
+          );
           return false;
         }
         close();
@@ -2113,17 +2153,22 @@
       }
       let target = input;
       if (!target) {
-        showMessage("Opening Instagram's story composer...");
+        showMessage(TEXT.messages.openingComposer);
         try {
           target = await requestStoryInput();
         } catch (error) {
-          showMessage(`Could not post: ${error.message}`);
+          showMessage(
+            fill(TEXT.errors.couldNotPost, { reason: error.message }),
+          );
           return false;
         }
       }
       if (!accepts(target, file)) {
         showMessage(
-          `Instagram's web composer does not take ${file.type || file.name} for stories. It takes: ${target.accept}`,
+          fill(TEXT.errors.fileNotTaken, {
+            type: file.type || file.name,
+            accepted: target.accept,
+          }),
         );
         return false;
       }
@@ -2140,13 +2185,15 @@
       const type = RECORDING_TYPES.find((candidate) =>
         MediaRecorder.isTypeSupported(candidate),
       );
-      showMessage("Downloading the video...");
+      showMessage(TEXT.messages.downloadingVideo);
       let url;
       try {
         url = await base.post.video;
       } catch (error) {
         audio.close();
-        throw new Error(`the video did not download: ${error.message}`);
+        throw new Error(
+          fill(TEXT.errors.videoNotDownloaded, { reason: error.message }),
+        );
       }
       const source = element("video", {
         src: url,
@@ -2180,7 +2227,10 @@
           return;
         }
         showMessage(
-          `Recording (${Math.floor(source.currentTime)} of ${Math.ceil(limit)} seconds)`,
+          fill(TEXT.messages.recordingVideo, {
+            seconds: Math.floor(source.currentTime),
+            total: Math.ceil(limit),
+          }),
         );
       };
       return new Promise((resolve, reject) => {
@@ -2198,7 +2248,7 @@
           );
         };
         source.onended = stop;
-        source.onerror = () => reject(new Error("the video would not play"));
+        source.onerror = () => reject(new Error(TEXT.errors.videoWouldNotPlay));
         // Chrome will not play a video outside the document.
         root.append(source);
         draw();
@@ -2216,15 +2266,23 @@
           handOff(file);
         } else {
           showMessage(
-            `Instagram's web composer does not take ${file.type || file.name} for stories. It takes: ${input.accept}`,
+            fill(TEXT.errors.fileNotTaken, {
+              type: file.type || file.name,
+              accepted: input.accept,
+            }),
           );
         }
         return;
       }
       try {
-        editPhoto(await createImageBitmap(file), false, "Back");
+        editPhoto(await createImageBitmap(file), false, TEXT.buttons.back);
       } catch (error) {
-        showMessage(`Could not open ${file.name}: ${error.message}`);
+        showMessage(
+          fill(TEXT.errors.couldNotOpenFile, {
+            name: file.name,
+            reason: error.message,
+          }),
+        );
       }
     };
 
@@ -2254,7 +2312,7 @@
     });
     const openPost = async (shortcode) => {
       openLink.disabled = true;
-      showMessage("Loading the post...");
+      showMessage(TEXT.messages.loadingPost);
       try {
         const post = await loadPost(shortcode);
         if (host.isConnected) {
@@ -2262,7 +2320,9 @@
           editPost(post);
         }
       } catch (error) {
-        showMessage(`Could not load the post: ${error.message}`);
+        showMessage(
+          fill(TEXT.errors.couldNotLoadPost, { reason: error.message }),
+        );
       } finally {
         openLink.disabled = false;
       }
@@ -2272,12 +2332,12 @@
       if (shortcode) {
         openPost(shortcode);
       } else {
-        showMessage("That does not look like a link to a post or reel.");
+        showMessage(TEXT.errors.notPostLink);
       }
     };
     googlePhotos.onclick = async () => {
       googlePhotos.disabled = true;
-      showMessage("Pick a photo in the Google Photos window");
+      showMessage(TEXT.messages.pickGooglePhoto);
       try {
         const file = await askExtension("googlePhoto");
         showMessage("");
@@ -2285,14 +2345,18 @@
           openFile(file);
         }
       } catch (error) {
-        showMessage(`Google Photos failed: ${error.message}`);
+        showMessage(
+          fill(TEXT.errors.googlePhotosFailed, {
+            reason: photosReason(error.message),
+          }),
+        );
       } finally {
         googlePhotos.disabled = false;
       }
     };
     framing.onclick = () => {
       const fill = stage.classList.toggle("fill");
-      framing.textContent = fill ? "Whole" : "Crop";
+      framing.textContent = fill ? TEXT.buttons.whole : TEXT.buttons.crop;
     };
     colors.onclick = () => {
       const selected =
@@ -2307,7 +2371,7 @@
       editPhoto(
         captureFrame(video),
         stage.classList.contains("fill"),
-        "Retake",
+        TEXT.buttons.retake,
       );
     back.onclick = () => (input ? setMode("camera") : close());
     const snapshot = () =>
@@ -2330,7 +2394,7 @@
       if (!mentions.length) {
         return [];
       }
-      showMessage("Looking up the people you mentioned...");
+      showMessage(TEXT.messages.lookingUpMentions);
       const ids = await Promise.all(
         mentions.map(({ username }) => lookUpUser(username)),
       );
@@ -2343,7 +2407,12 @@
       ];
       if (missing.length) {
         showMessage(
-          `${missing.join(", ")} ${missing.length === 1 ? "is not an Instagram account" : "are not Instagram accounts"}. Fix the name, or remove the @ to keep it as plain text.`,
+          fill(
+            missing.length === 1
+              ? TEXT.errors.notAccount
+              : TEXT.errors.notAccounts,
+            { names: missing.join(", ") },
+          ),
         );
         return null;
       }
@@ -2374,7 +2443,9 @@
           );
         }
       } catch (error) {
-        showMessage(`Could not make the story: ${error.message}`);
+        showMessage(
+          fill(TEXT.errors.couldNotMakeStory, { reason: error.message }),
+        );
       } finally {
         if (audio && !recording) {
           audio.close();
@@ -2581,7 +2652,7 @@
     );
 
     if (!input) {
-      setMode("photo", "Cancel");
+      setMode("photo", TEXT.buttons.cancel);
       // editPost shows the canvas once the post loads.
       review.hidden = controls.hidden = true;
       done.disabled = true;
@@ -2595,7 +2666,9 @@
         audio: false,
       });
     } catch (error) {
-      showMessage(`Camera unavailable: ${error.message}`);
+      showMessage(
+        fill(TEXT.errors.cameraUnavailable, { reason: error.message }),
+      );
       return;
     }
     if (!host.isConnected) {

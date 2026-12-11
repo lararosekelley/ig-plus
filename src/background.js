@@ -120,9 +120,12 @@ const PICKER_WINDOW = { width: 1000, height: 800 };
 // The story is 1080x1920, so this leaves room to zoom without fetching originals.
 const PHOTO_SIZE = "=w3840-h3840";
 
+// Errors carry a code, and sometimes a detail, as "code:detail". camera.js
+// turns them into words from strings.js.
 class PickerError extends Error {
   constructor(path, status) {
-    super(`Google Photos request ${path} failed with ${status}`);
+    super(`request-failed:${status}`);
+    this.path = path;
     this.status = status;
   }
 }
@@ -140,7 +143,11 @@ function tokenFromRedirect(url, now = Date.now()) {
   const params = new URLSearchParams(new URL(url).hash.slice(1));
   const token = params.get("access_token");
   if (!token) {
-    throw new Error(params.get("error") ?? "Google sign-in returned no token");
+    const error = params.get("error");
+    if (error) {
+      throw new Error(`sign-in-refused:${error}`);
+    }
+    throw new Error("no-token");
   }
   const lifetime = Number(params.get("expires_in")) * 1000 || 3600000;
   // Renew a minute early rather than fail mid-pick.
@@ -152,7 +159,7 @@ async function webAuthToken() {
     return webToken.token;
   }
   if (!WEB_CLIENT_ID) {
-    throw new Error("Google Photos is not set up for this browser yet");
+    throw new Error("not-set-up");
   }
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
@@ -172,7 +179,7 @@ async function webAuthToken() {
 
 async function authToken() {
   if (!chrome.identity?.launchWebAuthFlow) {
-    throw new Error("This browser cannot sign in to Google Photos");
+    throw new Error("no-sign-in");
   }
   if (!chrome.identity.getAuthToken) {
     return webAuthToken();
