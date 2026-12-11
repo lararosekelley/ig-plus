@@ -132,8 +132,10 @@ With "Close friends" on, the extension adds `audience=besties` to the composer's
 `configure_to_story` request, the setting the phone apps send, and drops the
 Facebook cross-post the web composer would otherwise add. Instagram's response
 says which audience it applied, and a notice reports it. If the request cannot
-be read, the share is stopped rather than sent to everyone. Instagram does not
-document this, so it may stop working without notice.
+be read, the share is stopped rather than sent to everyone. If Instagram returns
+to the feed without the extension seeing the request, a notice warns that close
+friends may not have been applied. Instagram does not document this, so it may stop
+working without notice.
 
 ## Look
 

@@ -20,6 +20,7 @@ const NEXT_BODY = SHARE_BODY.replace("upload_id=123", "upload_id=456");
 // audience it receives, the way Instagram's response reports it.
 function loadPage({ phone = true, respond } = {}) {
   const window = new EventTarget();
+  window.navigation = new EventTarget();
   const sent = [];
   const warnings = [];
   window.fetch = async (url, options = {}) => {
@@ -55,6 +56,9 @@ function loadPage({ phone = true, respond } = {}) {
     Request,
     CustomEvent,
     TypeError,
+    URL,
+    // The wait for a share after returning home is not part of these tests.
+    setTimeout: (callback) => queueMicrotask(callback),
     console: { warn: (...args) => warnings.push(args) },
   });
   const handOff = (closeFriends, reshare, skipFacebook = false, mentions) =>
@@ -71,7 +75,15 @@ function loadPage({ phone = true, respond } = {}) {
         { once: true },
       ),
     );
-  return { window, XMLHttpRequest, sent, warnings, handOff, shared };
+  const goTo = async (path) => {
+    window.navigation.dispatchEvent(
+      Object.assign(new Event("navigate"), {
+        destination: { url: `https://www.instagram.com${path}` },
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  return { window, XMLHttpRequest, sent, warnings, handOff, shared, goTo };
 }
 
 const params = (body) => Object.fromEntries(new URLSearchParams(String(body)));
@@ -106,6 +118,49 @@ test("amends shares sent to the web composer's endpoint", async () => {
   });
   assert.equal(params(page.sent[0].body).audience, "besties");
   assert.equal(await status, "close-friends");
+});
+
+test("warns when a close friends story's share was never seen", async () => {
+  const page = loadPage();
+  page.handOff(true);
+  const status = page.shared();
+  await page.goTo("/");
+  assert.equal(await status, "unseen");
+  await page.window.fetch(SHARE_URL, { method: "POST", body: NEXT_BODY });
+  assert.equal(params(page.sent[0].body).audience, undefined);
+});
+
+test("warns when a story kept off Facebook was never seen", async () => {
+  const page = loadPage();
+  page.handOff(false, null, true);
+  const status = page.shared();
+  await page.goTo("/");
+  assert.equal(await status, "unseen-facebook");
+});
+
+test("stays quiet when the share was seen before returning home", async () => {
+  const page = loadPage();
+  page.handOff(true);
+  const statuses = [];
+  page.window.addEventListener("ig-plus:shared", (event) =>
+    statuses.push(event.detail.status),
+  );
+  await page.window.fetch(SHARE_URL, { method: "POST", body: SHARE_BODY });
+  await page.goTo("/");
+  assert.deepEqual(statuses, ["close-friends"]);
+});
+
+test("stays quiet about a discarded story or a trip elsewhere", async () => {
+  const page = loadPage();
+  const statuses = [];
+  page.window.addEventListener("ig-plus:shared", (event) =>
+    statuses.push(event.detail.status),
+  );
+  page.handOff(true);
+  await page.goTo("/direct/inbox/");
+  page.window.dispatchEvent(new CustomEvent("ig-plus:discard"));
+  await page.goTo("/");
+  assert.deepEqual(statuses, []);
 });
 
 test("applies close friends to one story only", async () => {
