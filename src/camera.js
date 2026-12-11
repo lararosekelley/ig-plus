@@ -403,6 +403,8 @@
         button.disabled = false;
         if (shortcode) {
           showCamera(null, shortcode);
+        } else {
+          showNotice(TEXT.errors.reelUnknown, false);
         }
       };
       root.append(button);
@@ -1979,25 +1981,34 @@
   const SUCCESS = new Set(["close-friends", "shared"]);
   window.addEventListener("ig-plus:shared", (event) => {
     const { status, reason } = event.detail;
-    const host = element("div");
-    const root = host.attachShadow({ mode: "closed" });
-    root.adoptedStyleSheets = [styles];
-    const notice = element("div", {
-      className: SUCCESS.has(status) ? "notice" : "notice warning",
-      textContent: reason
+    showNotice(
+      reason
         ? fill(TEXT.notices.withReason, {
             notice: SHARE_NOTICES[status],
             reason,
           })
         : SHARE_NOTICES[status],
+      SUCCESS.has(status),
+    );
+  });
+
+  // Shows a notice at the top of the page until it is tapped, or for a few
+  // seconds if it reports a success.
+  function showNotice(text, success) {
+    const host = element("div");
+    const root = host.attachShadow({ mode: "closed" });
+    root.adoptedStyleSheets = [styles];
+    const notice = element("div", {
+      className: success ? "notice" : "notice warning",
+      textContent: text,
       onclick: () => host.remove(),
     });
     root.append(notice);
     document.documentElement.append(host);
-    if (SUCCESS.has(status)) {
+    if (success) {
       setTimeout(() => host.remove(), 5000);
     }
-  });
+  }
 
   // background.js reports Google Photos failures as "code" or "code:detail".
   function photosReason(message) {
