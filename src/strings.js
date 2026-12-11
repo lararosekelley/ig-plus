@@ -115,6 +115,8 @@
       cameraUnavailable: "Camera unavailable: {reason}",
 
       notPostLink: "That does not look like a link to a post or reel.",
+      reelUnknown:
+        "Could not tell which reel this is. Scroll away and back, then try again.",
       fileNotTaken:
         "Instagram's web composer does not take {type} for stories. It takes: {accepted}",
       notAccount:
