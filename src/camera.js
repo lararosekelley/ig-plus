@@ -390,7 +390,7 @@
       const root = host.attachShadow({ mode: "closed" });
       root.adoptedStyleSheets = [styles];
       const button = element("button", {
-        className: "primary reel-button",
+        className: "primary icon-button",
         ariaLabel: TEXT.buttons.addToStory,
         title: TEXT.buttons.addToStory,
       });
@@ -633,7 +633,8 @@
       font-size: 13px;
       white-space: nowrap;
     }
-    .reel-button {
+    .icon-button {
+      flex: none;
       display: grid;
       place-items: center;
       width: 30px;
@@ -641,7 +642,7 @@
       padding: 0;
       border-radius: 50%;
     }
-    .reel-button svg {
+    .icon-button svg {
       width: 16px;
       height: 16px;
       fill: none;
@@ -691,7 +692,9 @@
     .mention-field {
       position: relative;
       display: flex;
+      flex: 1;
       flex-direction: column;
+      min-width: 0;
     }
     /* Opens upward over the image, so it never pushes the controls away. */
     .suggestions {
@@ -1259,6 +1262,27 @@
         width: context.measureText(`@${username}`).width,
       };
     });
+  }
+
+  // The area a text block covers, with a margin for fingers, or null while
+  // it is empty.
+  function textBounds(context, text) {
+    if (!text.value.trim()) {
+      return null;
+    }
+    context.save();
+    const { lines, lineHeight, top } = layoutText(context, text);
+    const width = Math.max(
+      ...lines.map((line) => context.measureText(line).width),
+    );
+    context.restore();
+    const margin = text.size * 0.3;
+    return {
+      left: text.x - width / 2 - margin,
+      right: text.x + width / 2 + margin,
+      top: top - margin,
+      bottom: top + lineHeight * lines.length + margin,
+    };
   }
 
   // Where each mention in the text is drawn, as fractions of the story, for
@@ -2216,6 +2240,15 @@
       value: 80,
     });
     const fontButton = element("button", { textContent: FONTS[0].name });
+    // A round plus beside the text box, since the row below is full.
+    const newTextButton = element("button", {
+      className: "primary icon-button",
+      ariaLabel: TEXT.buttons.newText,
+      title: TEXT.buttons.newText,
+    });
+    newTextButton.append(icon("plus"));
+    const textRow = element("div", { className: "row" });
+    textRow.append(mentionField, newTextButton);
     const styleButton = element("button", {
       textContent: TEXT.buttons.textStyle,
     });
@@ -2230,13 +2263,13 @@
     // Each tool shows only its own controls.
     const toolControls = {
       photo: [photoRow],
-      text: [mentionField, sizeRow],
+      text: [textRow, sizeRow],
       brush: [brushSwatches, brushSizeRow],
     };
     controls.append(
       toolRow,
       photoRow,
-      mentionField,
+      textRow,
       sizeRow,
       brushSwatches,
       brushSizeRow,
@@ -2349,14 +2382,20 @@
     let lastPoint;
     const brush = { color: BRUSH_COLORS[0], size: 16 };
     const strokes = [];
-    const text = {
-      value: "",
-      x: STORY.width / 2,
-      y: STORY.height / 2,
-      size: 80,
-      style: 0,
-      font: 0,
-    };
+    // The story's text blocks, and the one the text controls edit.
+    const texts = [
+      {
+        value: "",
+        x: STORY.width / 2,
+        y: STORY.height / 2,
+        size: 80,
+        style: 0,
+        font: 0,
+      },
+    ];
+    let text = texts[0];
+    // Where a dragged block was grabbed, so it does not jump to the finger.
+    let grab = { x: 0, y: 0 };
 
     // A shared video's card shows its cover frame until it records.
     const draw = (frame) => {
@@ -2369,7 +2408,9 @@
         drawPhoto(context, base);
       }
       drawStrokes(context, strokes);
-      drawText(context, text);
+      for (const block of texts) {
+        drawText(context, block);
+      }
     };
     // Input can arrive several times a frame, so draw at most once a frame.
     let frame = 0;
@@ -2775,7 +2816,8 @@
     // Resolves to the mentions with their user IDs, or null after saying
     // which names are not accounts.
     const resolveMentions = async () => {
-      const mentions = mentionBoxes(review.getContext("2d"), text);
+      const context = review.getContext("2d");
+      const mentions = texts.flatMap((block) => mentionBoxes(context, block));
       if (!mentions.length) {
         return [];
       }
@@ -2999,6 +3041,35 @@
       text.style = (text.style + 1) % TEXT_STYLES.length;
       render();
     };
+    // Points the text controls at a block, dropping the last one if it was
+    // left empty.
+    const selectText = (block) => {
+      if (block === text) {
+        return;
+      }
+      if (!text.value.trim()) {
+        texts.splice(texts.indexOf(text), 1);
+      }
+      text = block;
+      textInput.value = block.value;
+      sizeInput.value = block.size;
+      fontButton.textContent = FONTS[block.font].name;
+      hideSuggestions();
+    };
+    newTextButton.onclick = () => {
+      if (text.value.trim()) {
+        const block = {
+          ...text,
+          value: "",
+          x: STORY.width / 2,
+          y: STORY.height / 2,
+        };
+        texts.push(block);
+        selectText(block);
+      }
+      textInput.focus();
+    };
+
     const drag = (point) => {
       if (tool === "brush") {
         strokes.at(-1).points.push(point);
@@ -3006,7 +3077,8 @@
         base.x += point.x - lastPoint.x;
         base.y += point.y - lastPoint.y;
       } else {
-        Object.assign(text, point);
+        text.x = point.x + grab.x;
+        text.y = point.y + grab.y;
       }
       lastPoint = point;
       render();
@@ -3016,6 +3088,26 @@
       lastPoint = storyPoint(review, event);
       if (tool === "brush") {
         strokes.push({ ...brush, points: [] });
+      }
+      // Dragging a block moves it; dragging elsewhere places the selected one.
+      if (tool === "text") {
+        const context = review.getContext("2d");
+        const hit = texts.findLast((block) => {
+          const bounds = textBounds(context, block);
+          return (
+            bounds &&
+            lastPoint.x >= bounds.left &&
+            lastPoint.x <= bounds.right &&
+            lastPoint.y >= bounds.top &&
+            lastPoint.y <= bounds.bottom
+          );
+        });
+        if (hit) {
+          selectText(hit);
+        }
+        grab = hit
+          ? { x: hit.x - lastPoint.x, y: hit.y - lastPoint.y }
+          : { x: 0, y: 0 };
       }
       drag(lastPoint);
     });

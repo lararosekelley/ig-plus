@@ -99,7 +99,8 @@ blurred copy of the photo. Its tools are Photo, Text and Brush, and dragging on
 the image moves the photo, places the text, or draws, depending on which is
 chosen. The zoom slider or scroll wheel zooms the photo. Brush strokes sit
 between the photo and the text and start over with each new photo or
-background. Text and drawing go into the image because Instagram's mobile web
+background. The plus beside the text box adds another block of text, and
+dragging a block selects and moves it. Text and drawing go into the image because Instagram's mobile web
 editor has neither. "Done" hands the JPEG to Instagram as if it were
 picked from disk. The browser asks for camera access for Instagram the first
 time.

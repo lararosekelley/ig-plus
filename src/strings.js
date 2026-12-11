@@ -44,6 +44,7 @@
       undo: "Undo",
       clear: "Clear",
       textStyle: "Style",
+      newText: "New text",
     },
 
     labels: {
