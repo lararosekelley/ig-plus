@@ -75,9 +75,10 @@ function loadPage({ phone = true, respond } = {}) {
         { once: true },
       ),
     );
-  const goTo = async (path) => {
+  const goTo = async (path, navigationType = "push") => {
     window.navigation.dispatchEvent(
       Object.assign(new Event("navigate"), {
+        navigationType,
         destination: { url: `https://www.instagram.com${path}` },
       }),
     );
@@ -126,8 +127,21 @@ test("warns when a close friends story's share was never seen", async () => {
   const status = page.shared();
   await page.goTo("/");
   assert.equal(await status, "unseen");
-  await page.window.fetch(SHARE_URL, { method: "POST", body: NEXT_BODY });
-  assert.equal(params(page.sent[0].body).audience, undefined);
+});
+
+test("still applies close friends to a share that arrives after the warning", async () => {
+  const page = loadPage();
+  page.handOff(true);
+  const statuses = [];
+  page.window.addEventListener("ig-plus:shared", (event) =>
+    statuses.push(event.detail.status),
+  );
+  await page.goTo("/");
+  await page.goTo("/");
+  await page.window.fetch(SHARE_URL, { method: "POST", body: SHARE_BODY });
+  assert.equal(params(page.sent[0].body).audience, "besties");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(statuses, ["unseen", "close-friends"]);
 });
 
 test("warns when a story kept off Facebook was never seen", async () => {
@@ -148,6 +162,17 @@ test("stays quiet when the share was seen before returning home", async () => {
   await page.window.fetch(SHARE_URL, { method: "POST", body: SHARE_BODY });
   await page.goTo("/");
   assert.deepEqual(statuses, ["close-friends"]);
+});
+
+test("stays quiet when going back out of the composer", async () => {
+  const page = loadPage();
+  const statuses = [];
+  page.window.addEventListener("ig-plus:shared", (event) =>
+    statuses.push(event.detail.status),
+  );
+  page.handOff(true);
+  await page.goTo("/", "traverse");
+  assert.deepEqual(statuses, []);
 });
 
 test("stays quiet about a discarded story or a trip elsewhere", async () => {
