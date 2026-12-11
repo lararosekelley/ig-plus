@@ -221,8 +221,10 @@
     const story = await find(
       () =>
         !inputWaiter ||
+        // innerText leaves out the hidden title of the option's icon, which
+        // also says "Story".
         [...document.querySelectorAll(CONTROL)].find((control) =>
-          /^\s*story\s*$/i.test(control.textContent),
+          /^\s*story\s*$/i.test(control.innerText),
         ),
       30,
     );
