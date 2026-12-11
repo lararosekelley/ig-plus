@@ -1590,9 +1590,11 @@
     root.adoptedStyleSheets = [styles];
     const floating = element("div", { className: "floating" });
     floating.append(
-      confirmingButton("Discard", "Confirm discard", () =>
-        location.assign("/"),
-      ),
+      confirmingButton("Discard", "Confirm discard", () => {
+        // So audience.js does not take the trip home for a share.
+        window.dispatchEvent(new CustomEvent("ig-plus:discard"));
+        location.assign("/");
+      }),
     );
     if (closeFriends) {
       floating.append(
@@ -1623,6 +1625,10 @@
       "Not shared: sharing to Facebook could not be turned off.",
     shared: "Shared to your story.",
     untagged: "Shared, but the people you mentioned could not be tagged.",
+    unseen:
+      "IG Plus did not see this story being shared. If it was, close friends was not applied, so check the story's ring before anyone sees it.",
+    "unseen-facebook":
+      "IG Plus did not see this story being shared. If it was, it may also have gone to Facebook.",
   };
 
   // audience.js reports how a close friends share went.

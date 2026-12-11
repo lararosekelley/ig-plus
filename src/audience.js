@@ -21,7 +21,9 @@
   let skipFacebook = false;
   let reshare = null;
   let mentions = [];
+  let handoffs = 0;
   window.addEventListener("ig-plus:handoff", (event) => {
+    handoffs++;
     closeFriends = event.detail.closeFriends;
     skipFacebook = event.detail.skipFacebook ?? false;
     reshare = event.detail.reshare ?? null;
@@ -34,13 +36,39 @@
     "change",
     (event) => {
       if (event.target?.type === "file") {
-        closeFriends = skipFacebook = false;
-        reshare = null;
-        mentions = [];
+        forget();
       }
     },
     true,
   );
+
+  function forget() {
+    closeFriends = skipFacebook = false;
+    reshare = null;
+    mentions = [];
+  }
+  window.addEventListener("ig-plus:discard", forget);
+
+  // Instagram returns to the feed after sharing. A story still waiting for
+  // close friends or to skip Facebook a few seconds later was shared through
+  // a request this script does not recognize, so it went out as is.
+  const UNSEEN_DELAY = 3000;
+  window.navigation?.addEventListener("navigate", (event) => {
+    if (new URL(event.destination.url).pathname !== "/") {
+      return;
+    }
+    const handoff = handoffs;
+    setTimeout(() => {
+      if (handoff !== handoffs || !(closeFriends || skipFacebook)) {
+        return;
+      }
+      const status = closeFriends ? "unseen" : "unseen-facebook";
+      forget();
+      window.dispatchEvent(
+        new CustomEvent("ig-plus:shared", { detail: { status } }),
+      );
+    }, UNSEEN_DELAY);
+  });
 
   function amend(body, { closeFriends, skipFacebook, reshare, mentions }) {
     const params = new URLSearchParams(
@@ -186,9 +214,7 @@
     let wanted;
     if (closeFriends || skipFacebook || reshare || mentions.length) {
       wanted = { closeFriends, skipFacebook, reshare, mentions };
-      closeFriends = skipFacebook = false;
-      reshare = null;
-      mentions = [];
+      forget();
     } else if (last && last.uploadId === uploadId(body)) {
       wanted = last.wanted;
     } else {
