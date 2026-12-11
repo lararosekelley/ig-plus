@@ -283,6 +283,133 @@
     }
   }
 
+  // Reels show no link to themselves, and the Reels tab puts a reel's code
+  // in the address a moment after the reel scrolls into view. So each reel's
+  // actions are paired with the code that arrives while they are on screen.
+  const reelCodes = new WeakMap();
+  const reelActions = new Set();
+  let reelCodeArrived = () => {};
+
+  const addressShortcode = (url = location.href) =>
+    new URL(url).pathname.match(POST_PATH)?.[1];
+
+  // The reel nearest the middle of the screen, while one is in view.
+  function actionsOnScreen() {
+    let nearest = null;
+    let distance = Infinity;
+    for (const actions of reelActions) {
+      if (!actions.isConnected) {
+        reelActions.delete(actions);
+        continue;
+      }
+      const { top, bottom } = actions.getBoundingClientRect();
+      const offset = Math.abs((top + bottom) / 2 - innerHeight / 2);
+      if (bottom > 0 && top < innerHeight && offset < distance) {
+        nearest = actions;
+        distance = offset;
+      }
+    }
+    return nearest;
+  }
+
+  // The code in the address, waiting to be paired with its reel. The address
+  // changes while the reel is still scrolling into place, so pairing waits
+  // until the reel on screen has stopped moving, for up to 10 seconds.
+  let waitingCode = null;
+  let settling;
+  function pairWhenSettled(shortcode) {
+    waitingCode = shortcode ?? null;
+    clearInterval(settling);
+    let last;
+    let lastTop;
+    let tries = 0;
+    settling = setInterval(() => {
+      const actions = actionsOnScreen();
+      const top = actions?.getBoundingClientRect().top;
+      if (!waitingCode || ++tries > 100) {
+        clearInterval(settling);
+      } else if (actions && actions === last && top === lastTop) {
+        reelCodes.set(actions, waitingCode);
+        waitingCode = null;
+        clearInterval(settling);
+        reelCodeArrived();
+      }
+      last = actions;
+      lastTop = top;
+    }, 100);
+  }
+  pairWhenSettled(addressShortcode());
+  navigation.addEventListener("navigate", (event) =>
+    pairWhenSettled(addressShortcode(event.destination.url)),
+  );
+
+  // Resolves to the reel's code, waiting briefly for the address to catch up
+  // when the reel has only just come into view.
+  async function reelShortcode(actions) {
+    const deadline = Date.now() + 3000;
+    while (!reelCodes.has(actions) && Date.now() < deadline) {
+      await new Promise((resolve) => {
+        reelCodeArrived = resolve;
+        setTimeout(resolve, 250);
+      });
+    }
+    return reelCodes.get(actions) ?? null;
+  }
+
+  // Puts a story icon in each reel's column of actions, after Share. Posts in
+  // the feed sit in articles and get "Add to story" instead. Runs on every
+  // change to the page, so it does little outside reels.
+  function addReelButtons() {
+    if (!addressShortcode()) {
+      return;
+    }
+    for (const share of document.querySelectorAll('svg[aria-label="Share"]')) {
+      if (share.closest("article, [data-ig-plus-reel]")) {
+        continue;
+      }
+      let item = share.closest(CONTROL) ?? share;
+      while (
+        item.parentElement &&
+        !item.parentElement.querySelector(
+          'svg[aria-label="Like"], svg[aria-label="Unlike"]',
+        )
+      ) {
+        item = item.parentElement;
+      }
+      const actions = item.parentElement;
+      if (!actions || getComputedStyle(actions).flexDirection !== "column") {
+        continue;
+      }
+      actions.dataset.igPlusReel = "";
+      reelActions.add(actions);
+      loadFont();
+      const host = element("span");
+      host.dataset.igPlusStory = "";
+      host.style.cssText =
+        "display: flex; justify-content: center; margin-bottom: 14px;";
+      const root = host.attachShadow({ mode: "closed" });
+      root.adoptedStyleSheets = [styles];
+      const button = element("button", {
+        className: "primary reel-button",
+        ariaLabel: TEXT.buttons.addToStory,
+        title: TEXT.buttons.addToStory,
+      });
+      button.append(icon("plus"));
+      button.onclick = async (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        button.disabled = true;
+        const shortcode = await reelShortcode(actions);
+        button.disabled = false;
+        if (shortcode) {
+          showCamera(null, shortcode);
+        }
+      };
+      root.append(button);
+      item.after(host);
+    }
+  }
+
   // Webcams are landscape, and Instagram crops anything that is not 9:16.
   const STORY = { width: 1080, height: 1920 };
 
@@ -477,6 +604,22 @@
       padding: 4px 12px;
       font-size: 13px;
       white-space: nowrap;
+    }
+    .reel-button {
+      display: grid;
+      place-items: center;
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 50%;
+    }
+    .reel-button svg {
+      width: 16px;
+      height: 16px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 2.4;
+      stroke-linecap: round;
     }
     .source {
       position: fixed;
@@ -821,6 +964,7 @@
     right: "M6 3.5 10.5 8 6 12.5",
     check: "M4 8.5 6.8 11 12 5.5",
     cross: "M5.5 5.5l5 5m0-5-5 5",
+    plus: "M8 3v10M3 8h10",
   };
 
   function icon(name) {
@@ -2879,6 +3023,7 @@
       requestAnimationFrame(() => {
         queued = false;
         addStoryButtons();
+        addReelButtons();
       });
     }
   }).observe(document.documentElement, { childList: true, subtree: true });
