@@ -1556,6 +1556,179 @@
   ];
   const MAX_VIDEO_SECONDS = 60;
 
+  // Whether a video's current frame can be copied into a 2D canvas, which
+  // Firefox for Android cannot do for video its hardware decodes.
+  function drawsIn2d(video) {
+    const canvas = element("canvas", { width: 1, height: 1 });
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.drawImage(video, 0, 0, 1, 1);
+    return context.getImageData(0, 0, 1, 1).data[3] > 0;
+  }
+
+  // Returns a function that copies a video's current frame through WebGL,
+  // which can read what the 2D canvas cannot, and returns a canvas holding
+  // it. Returns null without WebGL.
+  function webglFrames(width, height) {
+    const canvas = element("canvas", { width, height });
+    const gl = canvas.getContext("webgl", { preserveDrawingBuffer: true });
+    if (!gl) {
+      return null;
+    }
+    const shader = (type, source) => {
+      const compiled = gl.createShader(type);
+      gl.shaderSource(compiled, source);
+      gl.compileShader(compiled);
+      return compiled;
+    };
+    const program = gl.createProgram();
+    gl.attachShader(
+      program,
+      shader(
+        gl.VERTEX_SHADER,
+        "attribute vec2 p; varying vec2 uv; void main() { uv = vec2(p.x, -p.y) * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }",
+      ),
+    );
+    gl.attachShader(
+      program,
+      shader(
+        gl.FRAGMENT_SHADER,
+        "precision mediump float; varying vec2 uv; uniform sampler2D frame; void main() { gl_FragColor = texture2D(frame, uv); }",
+      ),
+    );
+    gl.linkProgram(program);
+    gl.useProgram(program);
+    // Two triangles covering the canvas.
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]),
+      gl.STATIC_DRAW,
+    );
+    const position = gl.getAttribLocation(program, "p");
+    gl.enableVertexAttribArray(position);
+    gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    // Video sizes are rarely powers of two, which WebGL 1 only samples
+    // without mipmaps or repeats.
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return (video) => {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        video,
+      );
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      return canvas;
+    };
+  }
+
+  // Browsers record WebM without its length, or as 0 in Firefox's case, which
+  // Instagram refuses. This sets the Duration in the file's Segment Info.
+  // Returns the bytes unchanged if they are not laid out as a recorder writes
+  // them.
+  function withWebmDuration(bytes, durationMs) {
+    // EBML IDs keep their length marker; sizes drop it. All-ones is unknown.
+    const readId = (at) => {
+      const length = Math.clz32(bytes[at]) - 23;
+      let id = 0;
+      for (let i = 0; i < length; i++) {
+        id = id * 256 + bytes[at + i];
+      }
+      return { id, length };
+    };
+    const readSize = (at) => {
+      const length = Math.clz32(bytes[at]) - 23;
+      let size = bytes[at] & (0xff >> length);
+      let unknown = size === 0xff >> length;
+      for (let i = 1; i < length; i++) {
+        size = size * 256 + bytes[at + i];
+        unknown &&= bytes[at + i] === 0xff;
+      }
+      return { size: unknown ? Infinity : size, length };
+    };
+    const element = (at) => {
+      const id = readId(at);
+      const size = readSize(at + id.length);
+      const data = at + id.length + size.length;
+      return { id: id.id, sizeAt: at + id.length, size: size.size, data };
+    };
+    const SEGMENT = 0x18538067;
+    const INFO = 0x1549a966;
+    const TIMECODE_SCALE = 0x2ad7b1;
+    const DURATION = 0x4489;
+    const header = element(0);
+    if (header.size === Infinity) {
+      return bytes;
+    }
+    const segment = element(header.data + header.size);
+    if (segment.id !== SEGMENT) {
+      return bytes;
+    }
+    let at = segment.data;
+    while (at < bytes.length) {
+      const child = element(at);
+      if (child.size === Infinity) {
+        return bytes;
+      }
+      if (child.id === INFO) {
+        let scale = 1000000;
+        let existing;
+        for (let inner = child.data; inner < child.data + child.size;) {
+          const field = element(inner);
+          if (field.id === TIMECODE_SCALE) {
+            scale = 0;
+            for (let i = 0; i < field.size; i++) {
+              scale = scale * 256 + bytes[field.data + i];
+            }
+          } else if (field.id === DURATION) {
+            existing = field;
+          }
+          inner = field.data + field.size;
+        }
+        const ticks = (durationMs * 1000000) / scale;
+        if (existing) {
+          if (existing.size !== 4 && existing.size !== 8) {
+            return bytes;
+          }
+          const result = bytes.slice();
+          const view = new DataView(result.buffer);
+          if (existing.size === 8) {
+            view.setFloat64(existing.data, ticks);
+          } else {
+            view.setFloat32(existing.data, ticks);
+          }
+          return result;
+        }
+        // The Info's size grows by the new element, written as 8 bytes so
+        // any size fits.
+        const end = child.data + child.size;
+        const size = new Uint8Array(8);
+        const grown = child.size + 11;
+        new DataView(size.buffer).setUint32(4, grown);
+        size[0] = 0x01;
+        const duration = new Uint8Array(11);
+        duration.set([0x44, 0x89, 0x88]);
+        new DataView(duration.buffer).setFloat64(3, ticks);
+        const result = new Uint8Array(
+          bytes.length - (child.data - child.sizeAt) + 8 + 11,
+        );
+        result.set(bytes.subarray(0, child.sizeAt));
+        result.set(size, child.sizeAt);
+        result.set(bytes.subarray(child.data, end), child.sizeAt + 8);
+        result.set(duration, child.sizeAt + 8 + child.size);
+        result.set(bytes.subarray(end), child.sizeAt + 8 + child.size + 11);
+        return result;
+      }
+      at = child.data + child.size;
+    }
+    return bytes;
+  }
+
   // Maps a pointer position onto the story canvas, which is letterboxed by
   // object-fit.
   function storyPoint(canvas, event) {
@@ -1975,6 +2148,8 @@
     let base;
     // Set while Done makes and hands off the story.
     let busy = false;
+    // How long the last recorded video actually runs.
+    let recordedMs = 0;
     let tool = "text";
     let lastPoint;
     const brush = { color: BRUSH_COLORS[0], size: 16 };
@@ -2132,9 +2307,7 @@
             file,
             {
               ...STORY,
-              durationMs: Math.round(
-                Math.min(base.post.duration, MAX_VIDEO_SECONDS) * 1000,
-              ),
+              durationMs: recordedMs,
             },
             tellAudience,
           );
@@ -2222,8 +2395,15 @@
       // A timer rather than animation frames, which stall when the window is
       // covered.
       let timer;
+      // Decided on the first frame: null draws the video directly.
+      let frames;
       const paint = () => {
-        draw(source);
+        if (frames === undefined) {
+          frames = drawsIn2d(source)
+            ? null
+            : webglFrames(source.videoWidth, source.videoHeight);
+        }
+        draw(frames ? frames(source) : source);
         if (source.ended || source.currentTime >= limit) {
           stop();
           return;
@@ -2235,16 +2415,22 @@
           }),
         );
       };
+      let started;
       return new Promise((resolve, reject) => {
-        recorder.onstop = () => {
+        recorder.onstop = async () => {
           clearInterval(timer);
           source.pause();
           source.remove();
           audio.close();
+          recordedMs = Math.round(performance.now() - started);
           const fileType = type.split(";")[0];
           const extension = fileType === "video/mp4" ? "mp4" : "webm";
+          let bytes = new Uint8Array(await new Blob(chunks).arrayBuffer());
+          if (extension === "webm") {
+            bytes = withWebmDuration(bytes, recordedMs);
+          }
           resolve(
-            new File(chunks, `story-${Date.now()}.${extension}`, {
+            new File([bytes], `story-${Date.now()}.${extension}`, {
               type: fileType,
             }),
           );
@@ -2255,6 +2441,7 @@
         root.append(source);
         draw();
         recorder.start();
+        started = performance.now();
         source.play().then(() => {
           timer = setInterval(paint, 1000 / 30);
         }, reject);
