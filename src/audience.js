@@ -49,21 +49,31 @@
   }
   window.addEventListener("ig-plus:discard", forget);
 
-  // Instagram returns to the feed after sharing. A story still waiting for
-  // close friends or to skip Facebook a few seconds later was shared through
-  // a request this script does not recognize, so it went out as is.
+  // Instagram goes forward to the feed after sharing. A story still waiting
+  // for close friends or to skip Facebook a few seconds later was probably
+  // shared through a request this script does not recognize. The wait is
+  // kept, so a share that arrives late is still amended. Going back leaves
+  // the composer without sharing.
   const UNSEEN_DELAY = 3000;
+  let warned = 0;
   window.navigation?.addEventListener("navigate", (event) => {
-    if (new URL(event.destination.url).pathname !== "/") {
+    if (
+      event.navigationType === "traverse" ||
+      new URL(event.destination.url).pathname !== "/"
+    ) {
       return;
     }
     const handoff = handoffs;
     setTimeout(() => {
-      if (handoff !== handoffs || !(closeFriends || skipFacebook)) {
+      if (
+        handoff !== handoffs ||
+        warned === handoff ||
+        !(closeFriends || skipFacebook)
+      ) {
         return;
       }
+      warned = handoff;
       const status = closeFriends ? "unseen" : "unseen-facebook";
-      forget();
       window.dispatchEvent(
         new CustomEvent("ig-plus:shared", { detail: { status } }),
       );
