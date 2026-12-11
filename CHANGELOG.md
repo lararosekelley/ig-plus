@@ -5,6 +5,25 @@ What changed in each version, for the people using the extension. Each section i
 publishes the section matching the tag as the GitHub release notes, so headings must stay
 `## X.Y.Z - YYYY-MM-DD`.
 
+## 1.2.0 - 2026-12-11
+
+### Added
+
+- Reels get a pink story button below Share, to add the reel on screen to your story. Reels opened from messages do
+  not say which reel they are, so they have no button.
+- The story camera starts on a phone's back camera, with a button to switch between cameras. Only the front camera
+  and webcams are mirrored.
+- Stories can have more than one block of text: the plus beside the text box adds one, and dragging a block selects
+  and moves it.
+
+### Fixed
+
+- Close friends stories went to the main story after another change to Instagram's story composer. They go to close
+  friends only again, and if IG Plus ever misses a close friends share, a notice says so.
+- Sharing a post from the feed stopped with "could not find Instagram's Story option".
+- Sharing a reel failed on Firefox for Android with "VideoSourceDurationCheckException", and then posted without its
+  picture. Reels now post with their video and sound.
+
 ## 1.1.1 - 2026-11-22
 
 ### Fixed
