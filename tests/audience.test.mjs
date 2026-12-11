@@ -96,6 +96,18 @@ test("shares to close friends without cross-posting to Facebook", async () => {
   assert.equal(await status, "close-friends");
 });
 
+test("amends shares sent to the web composer's endpoint", async () => {
+  const page = loadPage();
+  page.handOff(true);
+  const status = page.shared();
+  await page.window.fetch("/api/v1/web/create/configure_to_story/", {
+    method: "POST",
+    body: SHARE_BODY,
+  });
+  assert.equal(params(page.sent[0].body).audience, "besties");
+  assert.equal(await status, "close-friends");
+});
+
 test("applies close friends to one story only", async () => {
   const page = loadPage();
   page.handOff(true);

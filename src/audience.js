@@ -9,7 +9,9 @@
     return;
   }
 
-  const SHARE_URL = /\/api\/v1\/media\/configure_to_story\//;
+  // Instagram's web composer shares through web/create; camera.js shares
+  // video stories through the media one.
+  const SHARE_URL = /\/api\/v1\/(?:web\/create|media)\/configure_to_story\//;
 
   // camera.js says whether the story it hands off is for close friends,
   // whether to skip Facebook, which post it shares, if any: { mediaId,
